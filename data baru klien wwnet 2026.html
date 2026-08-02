@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pencatatan Iuran Wi-Fi</title>
+    <style>
+        body { font-family: sans-serif; background: #f8fafc; color: #1e293b; margin: 0; padding: 16px; }
+        .container { max-width: 600px; margin: 0 auto; }
+        .card { background: white; border-radius: 8px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .form-group { margin-bottom: 12px; }
+        label { display: block; margin-bottom: 4px; font-weight: bold; font-size: 14px; }
+        input, select, button { width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+        button { background: #2563eb; color: white; border: none; font-weight: bold; cursor: pointer; border-radius: 6px; }
+        button:active { opacity: 0.8; }
+        .btn-secondary { background: #64748b; margin-top: 6px; }
+        .btn-danger { background: #dc2626; padding: 6px 12px; font-size: 12px; width: auto; }
+        .badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; color: white; }
+        .badge-danger { background: #dc2626; }
+        .badge-warning { background: #d97706; }
+        .badge-success { background: #16a34a; }
+        .client-item { border-bottom: 1px solid #e2e8f0; padding: 12px 0; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+        .client-info p { margin: 4px 0; font-size: 14px; }
+        .actions { display: flex; flex-direction: column; width: 130px; }
+        .select-bayar { padding: 8px; font-weight: bold; border-radius: 6px; }
+        .select-lunas { background-color: #dcfce7; color: #15803d; border-color: #86efac; }
+        .select-belum { background-color: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+        .modal { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; padding: 16px; }
+        .modal-content { background: white; border-radius: 8px; padding: 20px; max-width: 400px; width: 100%; max-height: 80vh; overflow-y: auto; }
+        .history-item { padding: 8px 0; border-bottom: 1px solid #eee; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h2>Pencatatan Iuran Wi-Fi</h2>
+
+    <div class="card">
+        <h3>Tambah Klien Baru</h3>
+        <form id="formKlien">
+            <div class="form-group">
+                <label>Nama Klien</label>
+                <input type="text" id="nama" required placeholder="Contoh: Pak Budi">
+            </div>
+            <div class="form-group">
+                <label>Paket / Biaya (Rp)</label>
+                <input type="number" id="tarif" required placeholder="Contoh: 150000">
+            </div>
+            <div class="form-group">
+                <label>Tanggal Mulai Langganan</label>
+                <input type="date" id="tglMulai" required>
+            </div>
+            <button type="button" onclick="prosesTambahKlien()">Simpan & Aktifkan Klien</button>
+        </form>
+    </div>
+
+    <div class="card" style="border-left: 5px solid #dc2626;">
+        <h3>Perlu Ditagih / Jatuh Tempo</h3>
+        <div id="daftarPenagihan"></div>
+    </div>
+
+    <div class="card">
+        <h3>Daftar Seluruh Klien</h3>
+        <div id="daftarKlien"></div>
+    </div>
+</div>
+
+<div id="modalHistory" class="modal">
+    <div class="modal-content">
+        <h3 id="historyJudul">Riwayat Pembayaran</h3>
+        <div id="historyContent"></div>
+        <br>
+        <button class="btn-secondary" onclick="tutupHistory()">Tutup</button>
+    </div>
+</div>
+
+<script>
+    let clients = JSON.parse(localStorage.getItem('wifi_clients')) || [];
+
+    window.onload = function() {
+        const today = new Date().toISOString().split('T')[0];
+        document.getElementById('tglMulai').value = today;
+        render();
+    };
+
+    function prosesTambahKlien() {
+        const namaInput = document.getElementById('nama');
+        const tarifInput = document.getElementById('tarif');
+        const tglMulaiInput = document.getElementById('tglMulai');
+
+        const nama = namaInput.value.trim();
+        const tarif = parseInt(tarifInput.value);
+        const tglMulai = tglMulaiInput.value;
+
+        if (!nama || !tarif || !tglMulai) {
+            alert('Mohon isi semua data!');
+            return;
+        }
+
+        const tglJatuhTempo = hitungBulanDepan(tglMulai);
+
+        const clientBaru = {
+            id: Date.now(),
+            nama: nama,
+            tarif: tarif,
+            tglMulai: tglMulai,
+            tglJatuhTempo: tglJatuhTempo,
+            history: [{
+                tglBayar: new Date().toISOString().split('T')[0],
+                periode: `${tglMulai} s/d ${tglJatuhTempo}`,
+                jumlah: tarif,
+                jtSetelan: tglJatuhTempo
+            }]
+        };
+
+        clients.push(clientBaru);
+        simpanData();
+        render();
+
+        namaInput.value = '';
+        tarifInput.value = '';
+        document.getElementById('tglMulai').value = new Date().toISOString().split('T')[0];
+    }
+
+    function hitungBulanDepan(tanggalStr) {
+        const d = new Date(tanggalStr);
+        const day = d.getDate();
+        d.setMonth(d.getMonth() + 1);
+        if (d.getDate() !== day) d.setDate(0);
+        return d.toISOString().split('T')[0];
+    }
+
+    function ubahStatusBayar(id, nilai) {
+        const client = clients.find(c => c.id === id);
+        if (!client) return;
+
+        if (nilai === "sudah") {
+            if (confirm(`Konfirmasi pembayaran iuran dari ${client.nama}?`)) {
+                const periodeLama = client.tglJatuhTempo;
+                const periodeBaru = hitungBulanDepan(periodeLama);
+                
+                client.history.unshift({
+                    tglBayar: new Date().toISOString().split('T')[0],
+                    periode: `${periodeLama} s/d ${periodeBaru}`,
+                    jumlah: client.tarif,
+                    jtSetelan: periodeBaru
+                });
+                client.tglJatuhTempo = periodeBaru;
+                simpanData();
+            }
+        }
+        render();
+    }
+
+    function batalkanPembayaranTerakhir(clientId) {
+        const client = clients.find(c => c.id === clientId);
+        if (!client || client.history.length <= 1) {
+            alert("Tidak bisa dibatalkan lagi (ini transaksi awal langganan).");
+            return;
+        }
+
+        if (confirm("Yakin ingin membatalkan transaksi pembayaran terakhir ini?")) {
+            client.history.shift();
+            const jtSebelumnya = client.history[0].jtSetelan || client.history[0].periode.split(' s/d ')[1];
+            client.tglJatuhTempo = jtSebelumnya;
+            simpanData();
+            render();
+            lihatHistory(clientId);
+        }
+    }
+
+    function hapusKlien(clientId) {
+        if (confirm("Yakin ingin menghapus seluruh data klien ini?")) {
+            clients = clients.filter(c => c.id !== clientId);
+            simpanData();
+            render();
+            tutupHistory();
+        }
+    }
+
+    function simpanData() {
+        localStorage.setItem('wifi_clients', JSON.stringify(clients));
+    }
+
+    function getStatus(tglJatuhTempo) {
+        const today = new Date(); today.setHours(0,0,0,0);
+        const jt = new Date(tglJatuhTempo); jt.setHours(0,0,0,0);
+        const diffDays = Math.ceil((jt - today) / (1000 * 60 * 60 * 24));
+
+        if (diffDays < 0) return { label: `Terlambat ${Math.abs(diffDays)} Hari`, type: 'badge-danger', tagih: true };
+        if (diffDays <= 3) return { label: `Jatuh Tempo ${diffDays === 0 ? 'Hari Ini' : diffDays + ' H-Lagi'}`, type: 'badge-warning', tagih: true };
+        return { label: `Masa Aktif s/d ${tglJatuhTempo}`, type: 'badge-success', tagih: false };
+    }
+
+    function lihatHistory(id) {
+        const client = clients.find(c => c.id === id);
+        if (!client) return;
+        document.getElementById('historyJudul').innerText = `Riwayat: ${client.nama}`;
+        
+        let htmlHistory = '<ul style="list-style:none; padding:0; margin:0;">';
+        client.history.forEach((h, index) => {
+            htmlHistory += `
+                <li class="history-item">
+                    <div>
+                        <strong>Dibayar:</strong> ${h.tglBayar}<br>
+                        <strong>Periode:</strong> ${h.periode}<br>
+                        <strong>Nominal:</strong> Rp ${h.jumlah.toLocaleString('id-ID')}
+                    </div>
+                    ${index === 0 && client.history.length > 1 ? `<button class="btn-danger" onclick="batalkanPembayaranTerakhir(${client.id})">Batalkan</button>` : ''}
+                </li>
+            `;
+        });
+        htmlHistory += '</ul>';
+        htmlHistory += `<br><button class="btn-danger" style="width:100%;" onclick="hapusKlien(${client.id})">Hapus Klien Ini</button>`;
+
+        document.getElementById('historyContent').innerHTML = htmlHistory;
+        document.getElementById('modalHistory').style.display = 'flex';
+    }
+
+    function tutupHistory() {
+        document.getElementById('modalHistory').style.display = 'none';
+    }
+
+    function render() {
+        const containerTagihan = document.getElementById('daftarPenagihan');
+        const containerKlien = document.getElementById('daftarKlien');
+        containerTagihan.innerHTML = '';
+        containerKlien.innerHTML = '';
+
+        if (clients.length === 0) {
+            containerKlien.innerHTML = '<p style="color:#64748b;">Belum ada klien.</p>';
+            containerTagihan.innerHTML = '<p style="color:#64748b;">Semua tagihan lunas aman!</p>';
+            return;
+        }
+
+        let adaTagihan = false;
+        clients.forEach(client => {
+            const status = getStatus(client.tglJatuhTempo);
+            
+            // Kelas tampilan dropdown
+            const selectClass = status.tagih ? 'select-belum' : 'select-lunas';
+            
+            const htmlItem = `
+                <div class="client-item">
+                    <div class="client-info">
+                        <strong>${client.nama}</strong> <span class="badge ${status.type}">${status.label}</span>
+                        <p>Biaya: Rp ${client.tarif.toLocaleString('id-ID')}</p>
+                    </div>
+                    <div class="actions">
+                        <select class="select-bayar ${selectClass}" onchange="ubahStatusBayar(${client.id}, this.value)">
+                            <option value="belum" ${status.tagih ? 'selected' : ''}>🔴 Belum Bayar</option>
+                            <option value="sudah" ${!status.tagih ? 'selected' : ''}>🟢 Sudah Bayar</option>
+                        </select>
+                        <button class="btn-secondary" onclick="lihatHistory(${client.id})">Riwayat</button>
+                    </div>
+                </div>
+            `;
+            containerKlien.innerHTML += htmlItem;
+            if (status.tagih) {
+                containerTagihan.innerHTML += htmlItem;
+                adaTagihan = true;
+            }
+        });
+        if (!adaTagihan) containerTagihan.innerHTML = '<p style="color:#64748b;">Semua tagihan lunas aman!</p>';
+    }
+</script>
+</body>
+</html>
